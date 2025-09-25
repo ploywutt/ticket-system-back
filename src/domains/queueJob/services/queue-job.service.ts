@@ -135,7 +135,7 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
   ) {
     return this.ticketNotificationQueue.add('send-notification', data, {
       ...options,
-      jobId: `notify:${data.ticketId}`,
+      jobId: `notify-${data.ticketId}`,
       attempts: 3,
       backoff: {
         type: 'exponential',
@@ -170,7 +170,7 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
       'check-sla',
       { ticketId },
       {
-        jobId: `sla:${ticketId}`,
+        jobId: `sla-${ticketId}`,
         delay: 15 * 60 * 1000,
       },
     );
@@ -214,7 +214,7 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
   }
 
   async removeSlaJob(ticketId: string) {
-    const job = await this.ticketSlaQueue.getJob(`sla:${ticketId}`);
+    const job = await this.ticketSlaQueue.getJob(`sla-${ticketId}`);
     if (job) {
       await job.remove();
       console.log(`⏰ SLA job sla:${ticketId} removed from queue`);
