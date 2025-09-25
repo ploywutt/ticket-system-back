@@ -12,6 +12,9 @@ import {
   TicketNotificationJobData,
   TicketSlaJobData,
 } from '../dtos/queue-job.service.dto';
+import { type ITicketsRepository } from 'src/domains/tickets/interfaces/tickets.repository.interface';
+import { TICKET_REPOSITORY_TOKEN } from 'src/constants/tokens';
+import { TicketStatus } from 'src/enums/ticket-status.enum';
 
 @Injectable()
 export class QueueJobService implements OnModuleInit, OnModuleDestroy {
@@ -26,6 +29,9 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
 
     @Inject(REDIS_CLIENT)
     private readonly connection: Redis,
+
+    @Inject(TICKET_REPOSITORY_TOKEN)
+    private readonly ticketsRepository: ITicketsRepository,
   ) {}
 
   async onModuleInit() {
@@ -120,7 +126,6 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
 
     await new Promise((resolve) => setTimeout(resolve, 500));
 
-    // Here you would integrate with notification services
     console.log(`🔔 ${type} notification sent successfully`);
   }
 
@@ -128,7 +133,15 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
     data: TicketNotificationJobData,
     options?: { delay?: number; priority?: number },
   ) {
-    return this.ticketNotificationQueue.add('send-notification', data, options);
+    return this.ticketNotificationQueue.add('send-notification', data, {
+      ...options,
+      jobId: `notify:${data.ticketId}`,
+      attempts: 3,
+      backoff: {
+        type: 'exponential',
+        delay: 2000,
+      },
+    });
   }
 
   async getQueueStatus(name: string) {
@@ -157,7 +170,7 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
       'check-sla',
       { ticketId },
       {
-        jobId: `sla_${ticketId}`,
+        jobId: `sla:${ticketId}`,
         delay: 15 * 60 * 1000,
       },
     );
@@ -166,17 +179,47 @@ export class QueueJobService implements OnModuleInit, OnModuleDestroy {
   private async processSlaJob(job: Job<TicketSlaJobData>): Promise<void> {
     const { ticketId } = job.data;
 
-    // Simulate
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    // TODO: check SLA condition here
-    // mock: log ว่า ticket เกิน SLA
-    console.log(`⏰ Ticket ${ticketId} SLA check executed!`);
+    try {
+      const ticket = await this.ticketsRepository.findOne(ticketId);
+
+      if (!ticket) {
+        console.log(`⚠️ Ticket ${ticketId} not found - skipping SLA check`);
+        return;
+      }
+
+      if (ticket.status === TicketStatus.OPEN) {
+        const now = new Date();
+        const createdAt = new Date(ticket.createdAt);
+        const minutesElapsed = Math.floor(
+          (now.getTime() - createdAt.getTime()) / (1000 * 60),
+        );
+
+        console.log(`🚨 SLA : Ticket ${ticketId},
+          - Status: ${ticket.status},
+          - Priority: ${ticket.priority},
+          - Time elapsed: ${minutesElapsed} minutes,
+          - Title: ${ticket.title}`);
+      } else {
+        console.log(
+          `✅ SLA MET: Ticket ${ticketId} status is ${ticket.status}`,
+        );
+      }
+    } catch (error) {
+      console.error(
+        `❌ Error processing SLA job for ticket ${ticketId}:`,
+        error,
+      );
+      throw error;
+    }
   }
 
   async removeSlaJob(ticketId: string) {
-    const job = await this.ticketSlaQueue.getJob(`sla_${ticketId}`);
+    const job = await this.ticketSlaQueue.getJob(`sla:${ticketId}`);
     if (job) {
       await job.remove();
+      console.log(`⏰ SLA job sla:${ticketId} removed from queue`);
+    } else {
+      console.log(`⚠️ SLA job sla:${ticketId} not found in queue`);
     }
   }
 }
